@@ -1,59 +1,47 @@
 export default async function handler(req, res) {
+  // 允许跨域
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   if (req.method === 'OPTIONS') return res.status(200).end();
 
+  // 从糯叽机拿到的参数
   const { content, title } = req.body || req.query || {};
   if (!content) return res.status(400).json({ error: '缺少 content 参数' });
 
-  const cookie = (process.env.ICITY_COOKIE || '').replace(/[\r\n]/g, '').trim();
+  // 你的小号 Cookie 和 接口地址
+  const cookie = process.env.ICITY_COOKIE;
   if (!cookie) return res.status(500).json({ error: '未配置Cookie' });
   
-  // 我们要用到的请求头
-  const headers = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-    'Cookie': cookie,
-    'Referer': 'https://icity.ly/',
-    'Origin': 'https://icity.ly'
-  };
+  // 注意这里：我把你截图里的真实接口地址搬过来了
+  const url = 'https://icity.ly/activities?act_id=301';
 
   try {
-    // 第一步：先去首页“偷”一个防伪令牌 (authenticity_token)
-    const pageRes = await fetch('https://icity.ly/', { headers });
-    const html = await pageRes.text();
-    
-    // 用正则表达式从网页代码里找 token
-    const tokenMatch = html.match(/name="authenticity_token" value="([^"]+)"/);
-    const token = tokenMatch ? tokenMatch[1] : '';
-
-    // 第二步：带着令牌和你的内容，真正去发帖
+    // 严格按照刚才抓包的表单格式拼接数据
     const formData = new URLSearchParams();
-    formData.append('authenticity_token', token); // 带上通行证
     formData.append('activity[data][comment]', content);
-    formData.append('activity[data][title]', title || '来自远方的碎碎念');
+    formData.append('activity[data][title]', title || '来自远方的碎碎念'); // 如果没传标题，给个默认的
     formData.append('activity[data][user_privacy]', '0');
 
-    const postRes = await fetch('https://icity.ly/activities?act_id=301', {
+    const response = await fetch(url, {
       method: 'POST',
       headers: {
-        ...headers,
-        'Content-Type': 'application/x-www-form-urlencoded'
+        'Content-Type': 'application/x-www-form-urlencoded', // 必须用表单格式！
+        'Cookie': cookie
       },
-      body: formData.toString(),
-      redirect: 'manual' // 不让它自动跳转，我们自己看状态码
+      body: formData.toString()
     });
 
-    // 302 表示重定向（通常发帖成功才会重定向）
-    if (postRes.status === 302 || postRes.status === 200) {
-      return res.status(200).json({ success: true, message: "太棒了！带令牌发帖成功！" });
+    // 因为发帖成功网页会返回 HTML，所以别用 response.json()，直接用 response.text()
+    const text = await response.text();
+    
+    // 简单判断一下有没有发成功（如果返回的页面里包含你发的内容，大概率就成了）
+    if (text.includes(content) || response.status === 200) {
+      return res.status(200).json({ success: true, message: "发布成功" });
     } else {
-      return res.status(postRes.status).json({ 
-        error: `依然失败 (状态码 ${postRes.status})`,
-        message: "大概率是Cookie过期了，或者iCity的防爬机制升级了。"
-      });
+      return res.status(500).json({ error: "可能失败了，检查Cookie是否过期" });
     }
   } catch (error) {
-    return res.status(500).json({ error: '网络崩溃: ' + error.message });
+    return res.status(500).json({ error: error.message });
   }
 }
